@@ -11,6 +11,7 @@ Module LSPosed/Xposed pour DerpFest qui affiche une chouette à côté de l’ho
 - Marge réglable en dp pour espacer la chouette de l’horloge.
 - Une couleur personnalisable pour chacune des 24 heures avec sélecteur RVB.
 - Aperçu instantané avec horloge factice et réinitialisation dans l’application.
+- Thème violet, cartes arrondies, boutons stylisés et icône dédiée.
 
 ## Compilation
 
