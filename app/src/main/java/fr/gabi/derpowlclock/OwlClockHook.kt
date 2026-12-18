@@ -20,10 +20,14 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
+import java.lang.ref.WeakReference
 import java.util.Calendar
+import java.util.WeakHashMap
 
 class OwlClockHook : IXposedHookLoadPackage {
     private var lastSettings: OwlSettings? = null
+    private var primaryClock: WeakReference<TextView>? = null
+    private val owlOwners = WeakHashMap<ImageView, TextView>()
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
@@ -58,6 +62,7 @@ class OwlClockHook : IXposedHookLoadPackage {
             XposedBridge.log("$TAG: classe StatusBar introuvable pour le panneau de notifications")
             return
         }
+        XposedBridge.log("$TAG: StatusBar détecté: ${statusBarClass.name}")
         hookExpandMethod(statusBarClass, "animateExpandNotificationsPanel")
         hookExpandMethod(statusBarClass, "animateExpandSettingsPanel")
         try {
@@ -84,10 +89,15 @@ class OwlClockHook : IXposedHookLoadPackage {
         try {
             XposedBridge.hookAllMethods(statusBarClass, methodName, object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    val rootView = findRootView(param.thisObject) as? ViewGroup ?: return
+                    val rootView = findRootView(param.thisObject) as? ViewGroup
+                    if (rootView == null) {
+                        XposedBridge.log("$TAG: racine du panneau introuvable pour $methodName")
+                        return
+                    }
                     rootView.post { showNotificationPanelOwl(rootView) }
                 }
             })
+            XposedBridge.log("$TAG: hook $methodName actif")
         } catch (t: Throwable) {
             XposedBridge.log("$TAG: $methodName indisponible: ${t.message}")
         }
@@ -109,24 +119,67 @@ class OwlClockHook : IXposedHookLoadPackage {
             clockView.postDelayed({ attachOrUpdateOwl(clockView) }, SETTINGS_RETRY_MS)
             return
         }
-        val existing = findOwl(parent)
+        if (!isUsable(clockView)) return
 
-        if (!settings.enabled || !isTargetClock(clockView, settings.target)) {
-            existing?.let { parent.removeView(it) }
+        if (settings.target == OwlTarget.BOTH) {
+            primaryClock = null
+            attachOwl(clockView, parent, settings, moveToTarget = false)
             return
         }
 
+        val primary = getPrimaryClock(clockView)
+        if (primary !== clockView) {
+            removeOwnedOwl(clockView)
+            clockView.translationX = 0f
+            return
+        }
+
+        if (!settings.enabled || settings.target == OwlTarget.NONE) {
+            removeOwnedOwl(clockView)
+            clockView.translationX = 0f
+            return
+        }
+
+        attachOwl(clockView, parent, settings, moveToTarget = true)
+    }
+
+    private fun getPrimaryClock(clockView: TextView): TextView? {
+        val current = primaryClock?.get()
+        if (current == null || !isUsable(current)) {
+            owlOwners.keys.toList().forEach { removeOwl(it) }
+            primaryClock = WeakReference(clockView)
+        }
+        return primaryClock?.get()
+    }
+
+    private fun isUsable(clockView: TextView): Boolean {
+        return clockView.isAttachedToWindow && clockView.isShown && clockView.width > 0
+    }
+
+    private fun attachOwl(
+        clockView: TextView,
+        parent: ViewGroup,
+        settings: OwlSettings,
+        moveToTarget: Boolean
+    ) {
+        val existing = findOwl(parent)
+        val owlView = if (existing != null && owlOwners[existing] == clockView) {
+            existing
+        } else {
+            if (existing != null) removeOwl(existing)
+            ImageView(clockView.context).apply {
+                tag = OWL_VIEW_TAG
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+        }
+        owlOwners[owlView] = clockView
         val moduleContext = getModuleContext(clockView.context) ?: return
         val bitmap = loadOwlBitmap(moduleContext) ?: return
-        val owlView = existing ?: ImageView(clockView.context).apply {
-            tag = OWL_VIEW_TAG
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setImageBitmap(bitmap)
-        }
+        owlView.setImageBitmap(bitmap)
         val params = createLayoutParams(parent, clockView.context, settings)
 
-        if (existing == null) {
+        if (owlView.parent == null) {
             val clockIndex = parent.indexOfChild(clockView)
             if (clockIndex < 0) return
             val index = if (settings.placement == OwlPlacement.BEFORE) clockIndex else clockIndex + 1
@@ -157,10 +210,58 @@ class OwlClockHook : IXposedHookLoadPackage {
             settings.hourColors[calendar.get(Calendar.HOUR_OF_DAY)],
             PorterDuff.Mode.SRC_IN
         )
+
+        if (moveToTarget) {
+            owlView.post { positionClockAndOwl(clockView, owlView, parent, settings) }
+        } else {
+            clockView.translationX = 0f
+            owlView.translationX = 0f
+        }
+    }
+
+    private fun positionClockAndOwl(
+        clockView: TextView,
+        owlView: ImageView,
+        parent: ViewGroup,
+        settings: OwlSettings
+    ) {
+        val context = clockView.context
+        val parentLocation = IntArray(2)
+        parent.getLocationOnScreen(parentLocation)
+        val screenWidth = context.resources.displayMetrics.widthPixels
+        val edge = dp(context, 24)
+        val desiredClockX = if (settings.target == OwlTarget.LEFT) {
+            edge
+        } else {
+            screenWidth - edge - clockView.width
+        }
+        clockView.translationX = (desiredClockX - parentLocation[0] - clockView.left).toFloat()
+
+        val owlWidth = owlView.width.takeIf { it > 0 } ?: dp(context, settings.sizeDp)
+        val margin = dp(context, settings.marginDp)
+        val desiredOwlX = if (settings.placement == OwlPlacement.BEFORE) {
+            desiredClockX - owlWidth - margin
+        } else {
+            desiredClockX + clockView.width + margin
+        }
+        owlView.translationX = (desiredOwlX - parentLocation[0] - owlView.left).toFloat()
+    }
+
+    private fun removeOwnedOwl(clockView: TextView) {
+        val owl = owlOwners.entries.firstOrNull { it.value === clockView }?.key ?: return
+        removeOwl(owl)
+    }
+
+    private fun removeOwl(owl: ImageView) {
+        (owl.parent as? ViewGroup)?.removeView(owl)
+        owlOwners.remove(owl)
     }
 
     private fun showNotificationPanelOwl(rootView: ViewGroup) {
-        val frame = rootView as? FrameLayout ?: return
+        val frame = rootView as? FrameLayout ?: run {
+            XposedBridge.log("$TAG: racine du panneau non compatible")
+            return
+        }
         val settings = readSettings(frame.context) ?: return
         if (!settings.enabled || !settings.showInNotificationPanel) {
             hideNotificationPanelOwl(frame)
@@ -196,6 +297,7 @@ class OwlClockHook : IXposedHookLoadPackage {
             .setDuration(280)
             .setInterpolator(OvershootInterpolator(1.2f))
             .start()
+        XposedBridge.log("$TAG: chouette du panneau affichée")
     }
 
     private fun createNotificationOverlay(context: Context, bitmap: Bitmap): LinearLayout {
@@ -310,16 +412,6 @@ class OwlClockHook : IXposedHookLoadPackage {
             if (child.tag == OWL_VIEW_TAG) return child as? ImageView
         }
         return null
-    }
-
-    private fun isTargetClock(clockView: TextView, target: OwlTarget): Boolean {
-        if (target == OwlTarget.BOTH) return true
-        if (target == OwlTarget.NONE || clockView.width <= 0) return false
-        val location = IntArray(2)
-        clockView.getLocationOnScreen(location)
-        val clockCenter = location[0] + clockView.width / 2f
-        val screenCenter = clockView.resources.displayMetrics.widthPixels / 2f
-        return if (target == OwlTarget.LEFT) clockCenter < screenCenter else clockCenter >= screenCenter
     }
 
     private fun createLayoutParams(

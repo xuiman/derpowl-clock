@@ -7,6 +7,8 @@ import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -27,6 +29,13 @@ class MainActivity : Activity() {
     private lateinit var previewBar: LinearLayout
     private lateinit var previewClock: TextView
     private lateinit var previewOwl: ImageView
+    private val previewHandler = Handler(Looper.getMainLooper())
+    private val previewTicker = object : Runnable {
+        override fun run() {
+            updatePreview()
+            previewHandler.postDelayed(this, 1000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -198,6 +207,17 @@ class MainActivity : Activity() {
         content.addView(actions)
 
         updatePreview()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        previewHandler.removeCallbacks(previewTicker)
+        previewHandler.post(previewTicker)
+    }
+
+    override fun onPause() {
+        previewHandler.removeCallbacks(previewTicker)
+        super.onPause()
     }
 
     private fun createCard(): LinearLayout {
@@ -396,7 +416,12 @@ class MainActivity : Activity() {
             marginStart = if (settings.placement == OwlPlacement.AFTER) dp(settings.marginDp) else 0
             marginEnd = if (settings.placement == OwlPlacement.BEFORE) dp(settings.marginDp) else 0
         }
-        previewOwl.rotation = if (settings.rotationEnabled) minute * 6f else 0f
+        val second = calendar.get(Calendar.SECOND)
+        previewOwl.rotation = if (settings.rotationEnabled) {
+            (minute + second / 60f) * 6f
+        } else {
+            0f
+        }
         previewOwl.setColorFilter(settings.hourColors[hour], PorterDuff.Mode.SRC_IN)
 
         previewBar.removeAllViews()
