@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -21,6 +22,7 @@ import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.lang.ref.WeakReference
+import java.util.ArrayDeque
 import java.util.Calendar
 import java.util.WeakHashMap
 
@@ -28,6 +30,10 @@ class OwlClockHook : IXposedHookLoadPackage {
     private var lastSettings: OwlSettings? = null
     private var primaryClock: WeakReference<TextView>? = null
     private val owlOwners = WeakHashMap<ImageView, TextView>()
+    private var notificationPanelRoot: FrameLayout? = null
+    private var notificationPanelTimeView: TextView? = null
+    private var notificationPanelOwl: ImageView? = null
+    private var notificationLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
@@ -229,22 +235,36 @@ class OwlClockHook : IXposedHookLoadPackage {
         val parentLocation = IntArray(2)
         parent.getLocationOnScreen(parentLocation)
         val screenWidth = context.resources.displayMetrics.widthPixels
-        val edge = dp(context, 24)
-        val desiredClockX = if (settings.target == OwlTarget.LEFT) {
-            edge
-        } else {
-            screenWidth - edge - clockView.width
+        val textWidth = clockView.paint.measureText(clockView.text.toString())
+        val horizontalGravity = clockView.gravity and Gravity.HORIZONTAL_GRAVITY_MASK
+        val baseTextLeft = when (horizontalGravity) {
+            Gravity.END -> parentLocation[0] + clockView.left + clockView.width - clockView.paddingRight - textWidth
+            Gravity.CENTER_HORIZONTAL -> parentLocation[0] + clockView.left + (clockView.width - textWidth) / 2f
+            else -> (parentLocation[0] + clockView.left + clockView.paddingLeft).toFloat()
         }
-        clockView.translationX = (desiredClockX - parentLocation[0] - clockView.left).toFloat()
+        val leftMargin = dp(context, 24)
+        val rightMargin = dp(context, 88)
+        val desiredTextLeft = if (settings.target == OwlTarget.LEFT) {
+            leftMargin.toFloat()
+        } else {
+            screenWidth - rightMargin - textWidth
+        }
+        val delta = desiredTextLeft - baseTextLeft
+        clockView.translationX = delta
 
         val owlWidth = owlView.width.takeIf { it > 0 } ?: dp(context, settings.sizeDp)
         val margin = dp(context, settings.marginDp)
-        val desiredOwlX = if (settings.placement == OwlPlacement.BEFORE) {
-            desiredClockX - owlWidth - margin
-        } else {
-            desiredClockX + clockView.width + margin
+        val baseOwlLeft = (parentLocation[0] + owlView.left).toFloat()
+        val minOwlLeft = leftMargin.toFloat()
+        val maxOwlLeft = (screenWidth - rightMargin - owlWidth).coerceAtLeast(leftMargin).toFloat()
+        var desiredOwlLeft = baseOwlLeft + delta
+        if (desiredOwlLeft < minOwlLeft && settings.placement == OwlPlacement.BEFORE) {
+            desiredOwlLeft = desiredTextLeft + textWidth + margin
+        } else if (desiredOwlLeft > maxOwlLeft && settings.placement == OwlPlacement.AFTER) {
+            desiredOwlLeft = desiredTextLeft - owlWidth - margin
         }
-        owlView.translationX = (desiredOwlX - parentLocation[0] - owlView.left).toFloat()
+        desiredOwlLeft = desiredOwlLeft.coerceIn(minOwlLeft, maxOwlLeft)
+        owlView.translationX = desiredOwlLeft - baseOwlLeft
     }
 
     private fun removeOwnedOwl(clockView: TextView) {
@@ -267,109 +287,150 @@ class OwlClockHook : IXposedHookLoadPackage {
             hideNotificationPanelOwl(frame)
             return
         }
+        frame.postDelayed({
+            val timeView = findTimeView(frame)
+            if (timeView == null) {
+                XposedBridge.log("$TAG: horloge du panneau introuvable")
+                return@postDelayed
+            }
+            showNotificationTimeOwl(frame, timeView, settings)
+        }, 150)
+    }
+
+    private fun showNotificationTimeOwl(frame: FrameLayout, timeView: TextView, settings: OwlSettings) {
         val moduleContext = getModuleContext(frame.context) ?: return
         val bitmap = loadOwlBitmap(moduleContext) ?: return
-        val overlay = findNotificationOverlay(frame) ?: run {
-            val created = createNotificationOverlay(frame.context, bitmap)
-            val params = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END
-            ).apply {
-                topMargin = dp(frame.context, 56)
-                marginEnd = dp(frame.context, 16)
+        if (notificationPanelTimeView !== timeView || notificationPanelOwl?.parent !== frame) {
+            hideNotificationPanelOwl(frame)
+            val owl = ImageView(frame.context).apply {
+                tag = NOTIFICATION_OVERLAY_TAG
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                setImageBitmap(bitmap)
             }
-            frame.addView(created, params)
-            created
+            frame.addView(
+                owl,
+                FrameLayout.LayoutParams(
+                    dp(frame.context, settings.sizeDp),
+                    dp(frame.context, settings.sizeDp),
+                    Gravity.TOP or Gravity.START
+                )
+            )
+            notificationPanelRoot = frame
+            notificationPanelTimeView = timeView
+            notificationPanelOwl = owl
+            val listener = ViewTreeObserver.OnGlobalLayoutListener {
+                positionNotificationTimeOwl(frame, timeView, owl, settings)
+            }
+            notificationLayoutListener = listener
+            frame.viewTreeObserver.addOnGlobalLayoutListener(listener)
         }
-        updateNotificationOverlay(overlay, settings)
-
-        overlay.animate().cancel()
-        overlay.alpha = 0f
-        overlay.scaleX = 0.6f
-        overlay.scaleY = 0.6f
-        overlay.translationY = -dp(frame.context, 24).toFloat()
-        overlay.animate()
+        val owl = notificationPanelOwl ?: return
+        updateNotificationTimeOwl(owl, settings)
+        positionNotificationTimeOwl(frame, timeView, owl, settings)
+        owl.animate().cancel()
+        owl.alpha = 0f
+        owl.scaleX = 0.6f
+        owl.scaleY = 0.6f
+        owl.animate()
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
-            .translationY(0f)
             .setDuration(280)
             .setInterpolator(OvershootInterpolator(1.2f))
             .start()
-        XposedBridge.log("$TAG: chouette du panneau affichée")
+        XposedBridge.log("$TAG: chouette ancrée à l’horloge du panneau")
     }
 
-    private fun createNotificationOverlay(context: Context, bitmap: Bitmap): LinearLayout {
-        val container = LinearLayout(context).apply {
-            tag = NOTIFICATION_OVERLAY_TAG
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(context, 20).toFloat()
-                setColor(Color.rgb(33, 26, 46))
+    private fun findTimeView(root: View): TextView? {
+        val stack = ArrayDeque<View>()
+        stack.addLast(root)
+        var best: TextView? = null
+        while (stack.isNotEmpty()) {
+            val view = stack.removeFirst()
+            if (view is TextView && view.isShown && view.width > 0 && TIME_PATTERN.matches(view.text.toString())) {
+                if (best == null || view.textSize > best.textSize) best = view
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    stack.addLast(view.getChildAt(index))
+                }
             }
         }
-        val clock = TextView(context).apply {
-            tag = NOTIFICATION_CLOCK_TAG
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            setTypeface(Typeface.DEFAULT_BOLD)
-        }
-        val owl = ImageView(context).apply {
-            tag = NOTIFICATION_OWL_ICON_TAG
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setImageBitmap(bitmap)
-        }
-        container.addView(owl)
-        container.addView(clock)
-        return container
+        return best
     }
 
-    private fun updateNotificationOverlay(overlay: LinearLayout, settings: OwlSettings) {
-        val clock = overlay.findViewWithTag<TextView>(NOTIFICATION_CLOCK_TAG) ?: return
-        val owl = overlay.findViewWithTag<ImageView>(NOTIFICATION_OWL_ICON_TAG) ?: return
-        val calendar = Calendar.getInstance()
-        val hour = calendar.get(Calendar.HOUR_OF_DAY)
-        val minute = calendar.get(Calendar.MINUTE)
-        val context = overlay.context
-
-        clock.text = String.format("%02d:%02d", hour, minute)
-        owl.layoutParams = LinearLayout.LayoutParams(dp(context, settings.sizeDp), dp(context, settings.sizeDp)).apply {
-            marginStart = if (settings.placement == OwlPlacement.AFTER) dp(context, settings.marginDp) else 0
-            marginEnd = if (settings.placement == OwlPlacement.BEFORE) dp(context, settings.marginDp) else 0
-        }
-        owl.rotation = if (settings.rotationEnabled) minute * 6f else 0f
-        owl.setColorFilter(settings.hourColors[hour], PorterDuff.Mode.SRC_IN)
-
-        overlay.removeAllViews()
-        if (settings.placement == OwlPlacement.BEFORE) {
-            overlay.addView(owl)
-            overlay.addView(clock)
+    private fun positionNotificationTimeOwl(
+        frame: FrameLayout,
+        timeView: TextView,
+        owl: ImageView,
+        settings: OwlSettings
+    ) {
+        val timeLocation = IntArray(2)
+        val rootLocation = IntArray(2)
+        timeView.getLocationOnScreen(timeLocation)
+        frame.getLocationOnScreen(rootLocation)
+        val context = frame.context
+        val size = dp(context, settings.sizeDp)
+        val margin = dp(context, settings.marginDp)
+        val desiredX = if (settings.placement == OwlPlacement.BEFORE) {
+            timeLocation[0] - rootLocation[0] - size - margin
         } else {
-            overlay.addView(clock)
-            overlay.addView(owl)
+            timeLocation[0] - rootLocation[0] + timeView.width + margin
         }
+        val desiredY = timeLocation[1] - rootLocation[1] + (timeView.height - size) / 2
+        val minX = dp(context, 8)
+        val maxX = (frame.width - size - dp(context, 8)).coerceAtLeast(minX)
+        val minY = dp(context, 8)
+        val maxY = (frame.height - size - dp(context, 8)).coerceAtLeast(minY)
+        val newX = desiredX.coerceIn(minX, maxX)
+        val newY = desiredY.coerceIn(minY, maxY)
+        val params = owl.layoutParams as? FrameLayout.LayoutParams
+            ?: FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.START)
+        if (
+            params.width != size || params.height != size ||
+            params.leftMargin != newX || params.topMargin != newY
+        ) {
+            params.width = size
+            params.height = size
+            params.leftMargin = newX
+            params.topMargin = newY
+            owl.layoutParams = params
+        }
+    }
+
+    private fun updateNotificationTimeOwl(owl: ImageView, settings: OwlSettings) {
+        val calendar = Calendar.getInstance()
+        owl.rotation = if (settings.rotationEnabled) {
+            calendar.get(Calendar.MINUTE) * 6f
+        } else {
+            0f
+        }
+        owl.setColorFilter(
+            settings.hourColors[calendar.get(Calendar.HOUR_OF_DAY)],
+            PorterDuff.Mode.SRC_IN
+        )
     }
 
     private fun hideNotificationPanelOwl(rootView: ViewGroup) {
-        val overlay = findNotificationOverlay(rootView) ?: return
-        overlay.animate().cancel()
-        (overlay.parent as? ViewGroup)?.removeView(overlay)
-    }
-
-    private fun findNotificationOverlay(parent: ViewGroup): LinearLayout? {
-        for (index in 0 until parent.childCount) {
-            val child = parent.getChildAt(index)
-            if (child.tag == NOTIFICATION_OVERLAY_TAG) return child as? LinearLayout
+        val frame = notificationPanelRoot ?: (rootView as? FrameLayout)
+        notificationLayoutListener?.let { listener ->
+            frame?.viewTreeObserver?.removeOnGlobalLayoutListener(listener)
         }
-        return null
+        notificationLayoutListener = null
+        notificationPanelRoot = null
+        notificationPanelTimeView = null
+        notificationPanelOwl?.let { owl ->
+            owl.animate().cancel()
+            (owl.parent as? ViewGroup)?.removeView(owl)
+        }
+        notificationPanelOwl = null
     }
 
     private fun readSettings(context: Context): OwlSettings? {
         return try {
-            val settings = OwlSettingsContract.read(context)
+            val moduleContext = getModuleContext(context) ?: return lastSettings
+            val settings = OwlSettingsContract.read(moduleContext)
             if (settings == null) {
                 XposedBridge.log("$TAG: provider de réglages indisponible")
                 lastSettings
@@ -446,6 +507,7 @@ class OwlClockHook : IXposedHookLoadPackage {
         const val NOTIFICATION_OWL_ICON_TAG = "derpowl_notification_owl"
         const val SETTINGS_RETRY_MS = 5000L
 
+        val TIME_PATTERN = Regex("^\\d{1,2}:\\d{2}$")
         val STATUS_BAR_CLASS_NAMES = listOf(
             "com.android.systemui.statusbar.phone.StatusBar",
             "com.android.systemui.statusbar.StatusBar"
