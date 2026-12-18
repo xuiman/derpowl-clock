@@ -7,9 +7,10 @@ Module LSPosed/Xposed pour DerpFest qui affiche une chouette à côté de l’ho
 - Chouette chargée depuis les assets de l’APK, sans lecture de `/data/adb` ou `/data/local`.
 - Ciblage de l’horloge gauche, droite, des deux ou aucune.
 - Position de la chouette avant ou après l’horloge.
-- Taille, marge et rotation selon les minutes réglables.
+- Taille et rotation selon les minutes réglables.
+- Marge réglable en dp pour espacer la chouette de l’horloge.
 - Une couleur personnalisable pour chacune des 24 heures avec sélecteur RVB.
-- Aperçu et réinitialisation dans l’application.
+- Aperçu instantané avec horloge factice et réinitialisation dans l’application.
 
 ## Compilation
 
@@ -28,7 +29,7 @@ L’APK est généré dans `app/build/outputs/apk/debug/app-debug.apk`.
 3. Redémarrer le téléphone.
 4. Ouvrir l’application **DerpOwl Clock** pour configurer la chouette.
 
-Les modifications sont appliquées au prochain rafraîchissement de l’horloge.
+L’aperçu dans l’application réagit immédiatement. Sur le téléphone, les modifications sont appliquées au prochain rafraîchissement de l’horloge.
 
 ## Préférences
 

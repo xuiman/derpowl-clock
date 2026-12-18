@@ -22,7 +22,9 @@ import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var preferences: OwlPreferences
-    private lateinit var preview: ImageView
+    private lateinit var previewBar: LinearLayout
+    private lateinit var previewClock: TextView
+    private lateinit var previewOwl: ImageView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,21 +45,31 @@ class MainActivity : Activity() {
 
         content.addView(
             TextView(this).apply {
-                text = "Chouette de la barre de statut"
+                text = "Aperçu instantané"
                 textSize = 22f
                 gravity = Gravity.CENTER
             }
         )
 
-        preview = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(96), dp(96))
+        previewBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setBackgroundColor(Color.rgb(32, 32, 32))
+        }
+        previewClock = TextView(this).apply {
+            textSize = 18f
+            setTextColor(Color.WHITE)
+        }
+        previewOwl = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        content.addView(preview)
         assets.open("owl_status.png").use { stream ->
-            preview.setImageBitmap(BitmapFactory.decodeStream(stream))
+            previewOwl.setImageBitmap(BitmapFactory.decodeStream(stream))
         }
+        content.addView(
+            previewBar,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
 
         addSwitch(content, "Activer la chouette", preferences.enabled) { value ->
             preferences.enabled = value
@@ -71,6 +83,7 @@ class MainActivity : Activity() {
             preferences.target.ordinal
         ) { index ->
             preferences.target = OwlTarget.values()[index]
+            updatePreview()
         }
 
         addSpinner(
@@ -80,6 +93,7 @@ class MainActivity : Activity() {
             preferences.placement.ordinal
         ) { index ->
             preferences.placement = OwlPlacement.values()[index]
+            updatePreview()
         }
 
         addSwitch(content, "Rotation selon les minutes", preferences.rotationEnabled) { value ->
@@ -94,6 +108,7 @@ class MainActivity : Activity() {
 
         addSeekBar(content, "Marge", 0, 24, preferences.marginDp) { value ->
             preferences.marginDp = value
+            updatePreview()
         }
 
         addSectionTitle(content, "Couleurs par heure")
@@ -103,7 +118,7 @@ class MainActivity : Activity() {
 
         content.addView(
             TextView(this).apply {
-                text = "Les changements sont appliqués au prochain rafraîchissement de l’horloge."
+                text = "L’aperçu est instantané ; sur le téléphone, les changements sont appliqués au prochain rafraîchissement de l’horloge."
                 setPadding(0, dp(16), 0, dp(8))
             }
         )
@@ -263,17 +278,35 @@ class MainActivity : Activity() {
     }
 
     private fun updatePreview() {
-        if (!::preview.isInitialized) return
+        if (!::previewBar.isInitialized) return
         val settings = preferences.toSettings()
         val calendar = Calendar.getInstance()
-        preview.setColorFilter(
-            settings.hourColors[calendar.get(Calendar.HOUR_OF_DAY)],
-            PorterDuff.Mode.SRC_IN
-        )
-        preview.rotation = if (settings.rotationEnabled) {
-            calendar.get(Calendar.MINUTE) * 6f
+        val hour = calendar.get(Calendar.HOUR_OF_DAY)
+        val minute = calendar.get(Calendar.MINUTE)
+        val horizontalGravity = when (settings.target) {
+            OwlTarget.RIGHT -> Gravity.END
+            OwlTarget.BOTH -> Gravity.CENTER_HORIZONTAL
+            else -> Gravity.START
+        }
+
+        previewBar.gravity = horizontalGravity or Gravity.CENTER_VERTICAL
+        previewBar.alpha = if (settings.enabled && settings.target != OwlTarget.NONE) 1f else 0.45f
+        previewClock.text = String.format(Locale.getDefault(), "%02d:%02d", hour, minute)
+        previewOwl.layoutParams = LinearLayout.LayoutParams(dp(settings.sizeDp), dp(settings.sizeDp)).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            marginStart = if (settings.placement == OwlPlacement.AFTER) dp(settings.marginDp) else 0
+            marginEnd = if (settings.placement == OwlPlacement.BEFORE) dp(settings.marginDp) else 0
+        }
+        previewOwl.rotation = if (settings.rotationEnabled) minute * 6f else 0f
+        previewOwl.setColorFilter(settings.hourColors[hour], PorterDuff.Mode.SRC_IN)
+
+        previewBar.removeAllViews()
+        if (settings.placement == OwlPlacement.BEFORE) {
+            previewBar.addView(previewOwl)
+            previewBar.addView(previewClock)
         } else {
-            0f
+            previewBar.addView(previewClock)
+            previewBar.addView(previewOwl)
         }
     }
 
