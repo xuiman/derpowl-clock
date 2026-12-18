@@ -6,6 +6,7 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 
 object OwlSettingsContract {
     const val AUTHORITY = "fr.gabi.derpowlclock.settings"
@@ -20,12 +21,26 @@ object OwlSettingsContract {
 }
 
 class OwlSettingsProvider : ContentProvider() {
-    override fun onCreate(): Boolean = true
+    override fun onCreate(): Boolean {
+        Log.i(TAG, "Provider de réglages créé")
+        return true
+    }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        if (method != OwlSettingsContract.METHOD_GET_SETTINGS) return null
-        val appContext = context ?: return null
-        return OwlPreferences(appContext).toSettings().toBundle()
+        if (method != OwlSettingsContract.METHOD_GET_SETTINGS) {
+            Log.w(TAG, "Méthode provider inconnue: $method")
+            return null
+        }
+        val appContext = context ?: run {
+            Log.w(TAG, "Contexte du provider absent")
+            return null
+        }
+        val settings = OwlPreferences(appContext).toSettings()
+        Log.i(
+            TAG,
+            "Réglages lus: enabled=${settings.enabled}, target=${settings.target}, notificationPanel=${settings.showInNotificationPanel}"
+        )
+        return settings.toBundle()
     }
 
     override fun query(
@@ -48,4 +63,8 @@ class OwlSettingsProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<String>?
     ): Int = 0
+
+    private companion object {
+        const val TAG = "DerpOwlClockSettings"
+    }
 }

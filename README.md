@@ -12,6 +12,8 @@ Module LSPosed/Xposed pour DerpFest qui affiche une chouette à côté de l’ho
 - Une couleur personnalisable pour chacune des 24 heures avec sélecteur RVB.
 - Aperçu instantané avec horloge factice et réinitialisation dans l’application.
 - Thème violet, cartes arrondies, boutons stylisés et icône dédiée.
+- Affichage optionnel de la chouette et de l’heure dans le panneau de notifications avec animation d’agrandissement.
+- Sauvegarde synchrone des préférences pour éviter leur perte lors d’un redémarrage.
 
 ## Compilation
 
@@ -35,3 +37,13 @@ L’aperçu dans l’application réagit immédiatement. Sur le téléphone, les
 ## Préférences
 
 Les préférences sont stockées dans le stockage privé du module. SystemUI les lit via le provider en lecture seule `fr.gabi.derpowlclock.settings`. Aucune donnée sensible n’est exposée.
+
+## Diagnostic après redémarrage
+
+Si les réglages semblent réinitialisés, vérifie les logs du module et de son provider :
+
+```bash
+adb logcat -c
+adb reboot
+adb logcat -d | grep -E "DerpOwlClock|DerpOwlClockSettings"
+```

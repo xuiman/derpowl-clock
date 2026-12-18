@@ -132,6 +132,11 @@ class MainActivity : Activity() {
             updatePreview()
         }
 
+        addSwitch(settingsCard, "Panneau de notifications + animation", preferences.showInNotificationPanel) { value ->
+            preferences.showInNotificationPanel = value
+            updatePreview()
+        }
+
         addSeekBar(settingsCard, "Taille", 14, 48, preferences.sizeDp) { value ->
             preferences.sizeDp = value
             updatePreview()

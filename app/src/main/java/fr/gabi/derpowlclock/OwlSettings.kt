@@ -20,6 +20,7 @@ data class OwlSettings(
     val target: OwlTarget,
     val placement: OwlPlacement,
     val rotationEnabled: Boolean,
+    val showInNotificationPanel: Boolean,
     val sizeDp: Int,
     val marginDp: Int,
     val hourColors: IntArray
@@ -30,6 +31,7 @@ data class OwlSettings(
             putString(KEY_TARGET, target.name)
             putString(KEY_PLACEMENT, placement.name)
             putBoolean(KEY_ROTATION_ENABLED, rotationEnabled)
+            putBoolean(KEY_SHOW_IN_NOTIFICATION_PANEL, showInNotificationPanel)
             putInt(KEY_SIZE_DP, sizeDp)
             putInt(KEY_MARGIN_DP, marginDp)
             putIntArray(KEY_HOUR_COLORS, hourColors)
@@ -42,6 +44,7 @@ data class OwlSettings(
         const val KEY_TARGET = "target"
         const val KEY_PLACEMENT = "placement"
         const val KEY_ROTATION_ENABLED = "rotationEnabled"
+        const val KEY_SHOW_IN_NOTIFICATION_PANEL = "showInNotificationPanel"
         const val KEY_SIZE_DP = "sizeDp"
         const val KEY_MARGIN_DP = "marginDp"
         const val KEY_HOUR_COLORS = "hourColors"
@@ -52,6 +55,7 @@ data class OwlSettings(
                 target = OwlTarget.LEFT,
                 placement = OwlPlacement.BEFORE,
                 rotationEnabled = true,
+                showInNotificationPanel = false,
                 sizeDp = 18,
                 marginDp = 4,
                 hourColors = IntArray(HOUR_COUNT) { defaultHourColor(it) }
@@ -72,6 +76,7 @@ data class OwlSettings(
                 target = target,
                 placement = placement,
                 rotationEnabled = bundle.getBoolean(KEY_ROTATION_ENABLED, true),
+                showInNotificationPanel = bundle.getBoolean(KEY_SHOW_IN_NOTIFICATION_PANEL, false),
                 sizeDp = bundle.getInt(KEY_SIZE_DP, 18).coerceIn(14, 48),
                 marginDp = bundle.getInt(KEY_MARGIN_DP, 4).coerceIn(0, 24),
                 hourColors = colors
