@@ -34,12 +34,14 @@ class OwlClockHook : IXposedHookLoadPackage {
     private var notificationPanelTimeView: TextView? = null
     private var notificationPanelOwl: ImageView? = null
     private var notificationLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
+    private val loggedTimeViews = WeakHashMap<TextView, Boolean>()
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
 
         hookStatusBarClock(lpparam)
         hookNotificationPanel(lpparam)
+        hookTimeViewTracking(lpparam)
         XposedBridge.log("$TAG: hook SystemUI actif")
     }
 
@@ -81,6 +83,54 @@ class OwlClockHook : IXposedHookLoadPackage {
         } catch (t: Throwable) {
             XposedBridge.log("$TAG: hook de fermeture du panneau impossible: $t")
         }
+    }
+
+    private fun hookTimeViewTracking(lpparam: XC_LoadPackage.LoadPackageParam) {
+        try {
+            val viewClass = XposedHelpers.findClass("android.view.View", lpparam.classLoader)
+            XposedBridge.hookAllMethods(viewClass, "onAttachedToWindow", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val view = param.thisObject as? TextView ?: return
+                    val text = view.text?.toString() ?: return
+                    if (!TIME_PATTERN.matches(text)) return
+                    view.post { logTimeView(view) }
+                }
+            })
+            val textViewClass = XposedHelpers.findClass("android.widget.TextView", lpparam.classLoader)
+            XposedBridge.hookAllMethods(textViewClass, "setText", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val view = param.thisObject as? TextView ?: return
+                    val text = view.text?.toString() ?: return
+                    if (!TIME_PATTERN.matches(text)) return
+                    view.post { logTimeView(view) }
+                }
+            })
+            XposedBridge.log("$TAG: suivi des vues d’heure actif")
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: suivi des vues d’heure impossible: $t")
+        }
+    }
+
+    private fun logTimeView(view: TextView) {
+        if (loggedTimeViews.containsKey(view)) return
+        loggedTimeViews[view] = true
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val idName = runCatching { view.resources.getResourceEntryName(view.id) }
+            .getOrElse { view.id.toString() }
+        val parents = mutableListOf<String>()
+        var parent = view.parent
+        repeat(4) {
+            if (parent is View) {
+                parents += parent.javaClass.name
+                parent = parent.parent
+            }
+        }
+        XposedBridge.log(
+            "$TAG: TIME class=${view.javaClass.name}, id=$idName, text=${view.text}, " +
+                "textSize=${view.textSize}, bounds=${location[0]},${location[1]},${view.width}x${view.height}, " +
+                "root=${view.rootView.javaClass.name}, parents=${parents.joinToString(" <- ")}"
+        )
     }
 
     private fun findStatusBarClass(lpparam: XC_LoadPackage.LoadPackageParam): Class<*>? {
