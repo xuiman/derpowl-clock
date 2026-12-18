@@ -1,1 +1,35 @@
-# derpowl-clock
+# DerpOwl Clock
+
+Module LSPosed/Xposed pour DerpFest qui affiche une chouette à côté de l’horloge de SystemUI.
+
+## Fonctionnalités
+
+- Chouette chargée depuis les assets de l’APK, sans lecture de `/data/adb` ou `/data/local`.
+- Ciblage de l’horloge gauche, droite, des deux ou aucune.
+- Position de la chouette avant ou après l’horloge.
+- Taille, marge et rotation selon les minutes réglables.
+- Une couleur personnalisable pour chacune des 24 heures avec sélecteur RVB.
+- Aperçu et réinitialisation dans l’application.
+
+## Compilation
+
+Prérequis : JDK 17, Android SDK Platform 33 et Android Build Tools 34.0.0.
+
+```bash
+./gradlew assembleDebug
+```
+
+L’APK est généré dans `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Installation
+
+1. Installer l’APK sur le téléphone.
+2. Activer **DerpOwl Clock** dans le gestionnaire LSPosed.
+3. Redémarrer le téléphone.
+4. Ouvrir l’application **DerpOwl Clock** pour configurer la chouette.
+
+Les modifications sont appliquées au prochain rafraîchissement de l’horloge.
+
+## Préférences
+
+Les préférences sont stockées dans le stockage privé du module. SystemUI les lit via le provider en lecture seule `fr.gabi.derpowlclock.settings`. Aucune donnée sensible n’est exposée.
