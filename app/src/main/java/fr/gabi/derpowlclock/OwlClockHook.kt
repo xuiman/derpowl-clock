@@ -37,6 +37,7 @@ class OwlClockHook : IXposedHookLoadPackage {
     private var notificationPanelTimeView: TextView? = null
     private var notificationPanelOwl: ImageView? = null
     private var notificationLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
+    private var notificationSettings: OwlSettings? = null
     private val loggedTimeViews = WeakHashMap<TextView, Boolean>()
     private var settingsObserverRegistered = false
     private val settingsObserver: ContentObserver by lazy {
@@ -142,6 +143,9 @@ class OwlClockHook : IXposedHookLoadPackage {
                     "textSize=${view.textSize}, bounds=${location[0]},${location[1]},${view.width}x${view.height}, " +
                     "root=${view.rootView.javaClass.name}, parents=${parents.joinToString(" <- ")}"
             )
+        }
+        if (view.javaClass.name == CLOCK_CLASS) {
+            attachOrUpdateOwl(view)
         }
         updateNotificationPanelClock(view, animate)
     }
@@ -330,22 +334,20 @@ class OwlClockHook : IXposedHookLoadPackage {
         } else {
             screenWidth - rightMargin - textWidth
         }
-        val delta = desiredTextLeft - baseTextLeft
-        clockView.translationX = delta
+        var delta = desiredTextLeft - baseTextLeft
 
         val owlWidth = owlView.width.takeIf { it > 0 } ?: dp(context, settings.sizeDp)
-        val margin = dp(context, settings.marginDp)
         val baseOwlLeft = (parentLocation[0] + owlView.left).toFloat()
-        val minOwlLeft = leftMargin.toFloat()
-        val maxOwlLeft = (screenWidth - rightMargin - owlWidth).coerceAtLeast(leftMargin).toFloat()
-        var desiredOwlLeft = baseOwlLeft + delta
-        if (desiredOwlLeft < minOwlLeft && settings.placement == OwlPlacement.BEFORE) {
-            desiredOwlLeft = desiredTextLeft + textWidth + margin
-        } else if (desiredOwlLeft > maxOwlLeft && settings.placement == OwlPlacement.AFTER) {
-            desiredOwlLeft = desiredTextLeft - owlWidth - margin
+        val minOwlLeft = dp(context, 8).toFloat()
+        val maxOwlLeft = (screenWidth - rightMargin - owlWidth).coerceAtLeast(dp(context, 8)).toFloat()
+        val desiredOwlLeft = baseOwlLeft + delta
+        if (desiredOwlLeft < minOwlLeft) {
+            delta += minOwlLeft - desiredOwlLeft
+        } else if (desiredOwlLeft > maxOwlLeft) {
+            delta -= desiredOwlLeft - maxOwlLeft
         }
-        desiredOwlLeft = desiredOwlLeft.coerceIn(minOwlLeft, maxOwlLeft)
-        owlView.translationX = desiredOwlLeft - baseOwlLeft
+        clockView.translationX = delta
+        owlView.translationX = delta
     }
 
     private fun removeOwnedOwl(clockView: TextView) {
@@ -386,7 +388,7 @@ class OwlClockHook : IXposedHookLoadPackage {
     ) {
         val moduleContext = getModuleContext(frame.context) ?: return
         val bitmap = loadOwlBitmap(moduleContext) ?: return
-        val created = notificationPanelTimeView !== timeView || notificationPanelOwl?.parent !== frame
+        val created = notificationPanelOwl?.parent !== frame
         if (created) {
             hideNotificationPanelOwl(frame)
             val owl = ImageView(frame.context).apply {
@@ -404,22 +406,28 @@ class OwlClockHook : IXposedHookLoadPackage {
                 )
             )
             notificationPanelRoot = frame
-            notificationPanelTimeView = timeView
             notificationPanelOwl = owl
             val listener = ViewTreeObserver.OnGlobalLayoutListener {
-                positionNotificationTimeOwl(frame, timeView, owl, settings)
+                val currentTime = notificationPanelTimeView
+                val currentOwl = notificationPanelOwl
+                val currentSettings = notificationSettings
+                if (currentTime != null && currentOwl != null && currentSettings != null) {
+                    positionNotificationTimeOwl(frame, currentTime, currentOwl, currentSettings)
+                }
             }
             notificationLayoutListener = listener
             frame.viewTreeObserver.addOnGlobalLayoutListener(listener)
         }
+        notificationPanelTimeView = timeView
+        notificationSettings = settings
         val owl = notificationPanelOwl ?: return
         updateNotificationTimeOwl(owl, settings)
         positionNotificationTimeOwl(frame, timeView, owl, settings)
         if (animate || created) {
             owl.animate().cancel()
             owl.alpha = 0f
-            owl.scaleX = 0.6f
-            owl.scaleY = 0.6f
+            owl.scaleX = 0.85f
+            owl.scaleY = 0.85f
             owl.animate()
                 .alpha(1f)
                 .scaleX(1f)
@@ -522,6 +530,7 @@ class OwlClockHook : IXposedHookLoadPackage {
         notificationLayoutListener = null
         notificationPanelRoot = null
         notificationPanelTimeView = null
+        notificationSettings = null
         notificationPanelOwl?.let { owl ->
             owl.animate().cancel()
             (owl.parent as? ViewGroup)?.removeView(owl)
@@ -632,6 +641,7 @@ class OwlClockHook : IXposedHookLoadPackage {
         const val TAG = "DerpOwlClock"
         const val STATUS_BAR_ROOT = "com.android.systemui.statusbar.window.StatusBarWindowView"
         const val ANIMATABLE_CLOCK_CLASS = "com.android.systemui.shared.clocks.AnimatableClockView"
+        const val CLOCK_CLASS = "com.android.systemui.statusbar.policy.Clock"
         const val OWL_VIEW_TAG = "derpowl_status_icon"
         const val NOTIFICATION_OVERLAY_TAG = "derpowl_notification_overlay"
         const val NOTIFICATION_CLOCK_TAG = "derpowl_notification_clock"
