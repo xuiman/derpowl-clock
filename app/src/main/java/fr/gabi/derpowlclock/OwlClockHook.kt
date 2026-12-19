@@ -118,6 +118,10 @@ class OwlClockHook : IXposedHookLoadPackage {
     }
 
     private fun attachOwl(clockView: TextView, parent: ViewGroup, settings: OwlSettings) {
+        if (!settings.enabled) {
+            removeOwnedOwl(clockView)
+            return
+        }
         val owlView = findOwl(parent, clockView) ?: ImageView(clockView.context).apply {
             tag = OWL_VIEW_TAG
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -217,7 +221,7 @@ class OwlClockHook : IXposedHookLoadPackage {
                 for (clock in trackedClocks.keys.toList()) {
                     if (clock.rootView !== root) continue
                     val parent = clock.parent as? ViewGroup ?: continue
-                    if (!isUsable(clock) || isKeyguardView(clock)) {
+                    if (!settings.enabled || !isUsable(clock) || isKeyguardView(clock)) {
                         removeOwnedOwl(clock)
                     } else {
                         val owl = findOwl(parent, clock)
