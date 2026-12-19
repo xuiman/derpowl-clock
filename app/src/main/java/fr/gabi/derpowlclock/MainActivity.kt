@@ -118,16 +118,6 @@ class MainActivity : Activity() {
 
         addSpinner(
             settingsCard,
-            "Horloge ciblée",
-            arrayOf("Gauche de l’écran", "Droite de l’écran", "Les deux", "Aucune"),
-            preferences.target.ordinal
-        ) { index ->
-            preferences.target = OwlTarget.values()[index]
-            updatePreview()
-        }
-
-        addSpinner(
-            settingsCard,
             "Position de la chouette",
             arrayOf("À gauche de l’horloge", "À droite de l’horloge"),
             preferences.placement.ordinal
@@ -402,14 +392,8 @@ class MainActivity : Activity() {
         val calendar = Calendar.getInstance()
         val hour = calendar.get(Calendar.HOUR_OF_DAY)
         val minute = calendar.get(Calendar.MINUTE)
-        val horizontalGravity = when (settings.target) {
-            OwlTarget.RIGHT -> Gravity.END
-            OwlTarget.BOTH -> Gravity.CENTER_HORIZONTAL
-            else -> Gravity.START
-        }
-
-        previewBar.gravity = horizontalGravity or Gravity.CENTER_VERTICAL
-        previewBar.alpha = if (settings.enabled && settings.target != OwlTarget.NONE) 1f else 0.45f
+        previewBar.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        previewBar.alpha = if (settings.enabled) 1f else 0.45f
         previewClock.text = String.format(Locale.getDefault(), "%02d:%02d", hour, minute)
         previewOwl.layoutParams = LinearLayout.LayoutParams(dp(settings.sizeDp), dp(settings.sizeDp)).apply {
             gravity = Gravity.CENTER_VERTICAL
