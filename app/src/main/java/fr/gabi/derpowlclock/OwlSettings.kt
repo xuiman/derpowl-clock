@@ -20,10 +20,10 @@ data class OwlSettings(
     val target: OwlTarget,
     val placement: OwlPlacement,
     val rotationEnabled: Boolean,
-    val showInNotificationPanel: Boolean,
     val volumeReactionEnabled: Boolean,
     val vibrationReactionEnabled: Boolean,
     val chargingReactionEnabled: Boolean,
+    val lightningColor: Int,
     val sizeDp: Int,
     val marginDp: Int,
     val hourColors: IntArray
@@ -34,10 +34,10 @@ data class OwlSettings(
             putString(KEY_TARGET, target.name)
             putString(KEY_PLACEMENT, placement.name)
             putBoolean(KEY_ROTATION_ENABLED, rotationEnabled)
-            putBoolean(KEY_SHOW_IN_NOTIFICATION_PANEL, showInNotificationPanel)
             putBoolean(KEY_VOLUME_REACTION, volumeReactionEnabled)
             putBoolean(KEY_VIBRATION_REACTION, vibrationReactionEnabled)
             putBoolean(KEY_CHARGING_REACTION, chargingReactionEnabled)
+            putInt(KEY_LIGHTNING_COLOR, lightningColor)
             putInt(KEY_SIZE_DP, sizeDp)
             putInt(KEY_MARGIN_DP, marginDp)
             putIntArray(KEY_HOUR_COLORS, hourColors)
@@ -50,10 +50,10 @@ data class OwlSettings(
         const val KEY_TARGET = "target"
         const val KEY_PLACEMENT = "placement"
         const val KEY_ROTATION_ENABLED = "rotationEnabled"
-        const val KEY_SHOW_IN_NOTIFICATION_PANEL = "showInNotificationPanel"
         const val KEY_VOLUME_REACTION = "volumeReactionEnabled"
         const val KEY_VIBRATION_REACTION = "vibrationReactionEnabled"
         const val KEY_CHARGING_REACTION = "chargingReactionEnabled"
+        const val KEY_LIGHTNING_COLOR = "lightningColor"
         const val KEY_SIZE_DP = "sizeDp"
         const val KEY_MARGIN_DP = "marginDp"
         const val KEY_HOUR_COLORS = "hourColors"
@@ -64,10 +64,10 @@ data class OwlSettings(
                 target = OwlTarget.LEFT,
                 placement = OwlPlacement.BEFORE,
                 rotationEnabled = true,
-                showInNotificationPanel = false,
                 volumeReactionEnabled = false,
                 vibrationReactionEnabled = false,
                 chargingReactionEnabled = false,
+                lightningColor = Color.rgb(255, 210, 0),
                 sizeDp = 18,
                 marginDp = 4,
                 hourColors = IntArray(HOUR_COUNT) { defaultHourColor(it) }
@@ -88,10 +88,10 @@ data class OwlSettings(
                 target = target,
                 placement = placement,
                 rotationEnabled = bundle.getBoolean(KEY_ROTATION_ENABLED, true),
-                showInNotificationPanel = bundle.getBoolean(KEY_SHOW_IN_NOTIFICATION_PANEL, false),
                 volumeReactionEnabled = bundle.getBoolean(KEY_VOLUME_REACTION, false),
                 vibrationReactionEnabled = bundle.getBoolean(KEY_VIBRATION_REACTION, false),
                 chargingReactionEnabled = bundle.getBoolean(KEY_CHARGING_REACTION, false),
+                lightningColor = bundle.getInt(KEY_LIGHTNING_COLOR, Color.rgb(255, 210, 0)),
                 sizeDp = bundle.getInt(KEY_SIZE_DP, 18).coerceIn(14, 48),
                 marginDp = bundle.getInt(KEY_MARGIN_DP, 4).coerceIn(0, 24),
                 hourColors = colors

@@ -1,9 +1,9 @@
 package fr.gabi.derpowlclock
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -29,9 +29,26 @@ class MainActivity : Activity() {
     private lateinit var previewBar: LinearLayout
     private lateinit var previewClock: TextView
     private lateinit var previewOwl: ImageView
+    private var previewSource: Bitmap? = null
+    private var previewBitmaps: OwlImages.Bitmaps? = null
+    private var previewBitmapHourColor: Int? = null
+    private var previewBitmapLightningColor: Int? = null
+    private var previewBlinkVisible = false
+    private var previewVolumeOffset = 0
+    private var previewVolumeDirection = 1
+    private var previewShaking = false
     private val previewHandler = Handler(Looper.getMainLooper())
     private val previewTicker = object : Runnable {
         override fun run() {
+            if (preferences.vibrationReactionEnabled) {
+                previewBlinkVisible = true
+                previewHandler.postDelayed({
+                    previewBlinkVisible = false
+                    updatePreview()
+                }, 120)
+            } else {
+                previewBlinkVisible = false
+            }
             updatePreview()
             previewHandler.postDelayed(this, 1000)
         }
@@ -104,7 +121,8 @@ class MainActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         assets.open("owl_status.png").use { stream ->
-            previewOwl.setImageBitmap(BitmapFactory.decodeStream(stream))
+            previewSource = BitmapFactory.decodeStream(stream)
+            previewOwl.setImageBitmap(previewSource)
         }
         content.addView(previewBar, cardLayoutParams())
 
@@ -131,24 +149,43 @@ class MainActivity : Activity() {
             updatePreview()
         }
 
-        addSwitch(settingsCard, "Panneau de notifications + animation", preferences.showInNotificationPanel) { value ->
-            preferences.showInNotificationPanel = value
-            updatePreview()
-        }
-
         addSwitch(settingsCard, "Réaction au volume", preferences.volumeReactionEnabled) { value ->
             preferences.volumeReactionEnabled = value
+            if (value) {
+                previewVolumeDirection *= -1
+                previewVolumeOffset = previewVolumeDirection * dp(16)
+                previewHandler.postDelayed({
+                    previewVolumeOffset = 0
+                    updatePreview()
+                }, 200)
+            } else {
+                previewVolumeOffset = 0
+            }
             updatePreview()
         }
 
         addSwitch(settingsCard, "Vibration : secouer + cligner", preferences.vibrationReactionEnabled) { value ->
             preferences.vibrationReactionEnabled = value
+            if (value) {
+                previewBlinkVisible = true
+                shakePreviewOwl()
+                previewHandler.postDelayed({
+                    previewBlinkVisible = false
+                    updatePreview()
+                }, 120)
+            } else {
+                previewBlinkVisible = false
+            }
             updatePreview()
         }
 
         addSwitch(settingsCard, "Charge : éclairs", preferences.chargingReactionEnabled) { value ->
             preferences.chargingReactionEnabled = value
             updatePreview()
+        }
+
+        addColorRow(settingsCard, "Couleur de l’éclair", preferences.lightningColor) { color ->
+            preferences.lightningColor = color
         }
 
         addSeekBar(settingsCard, "Taille", 14, 48, preferences.sizeDp) { value ->
@@ -221,7 +258,10 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        previewHandler.removeCallbacks(previewTicker)
+        previewHandler.removeCallbacksAndMessages(null)
+        previewBlinkVisible = false
+        previewVolumeOffset = 0
+        previewShaking = false
         super.onPause()
     }
 
@@ -356,6 +396,21 @@ class MainActivity : Activity() {
     }
 
     private fun addHourRow(parent: LinearLayout, hour: Int) {
+        addColorRow(
+            parent,
+            String.format(Locale.getDefault(), "%02d h → %02d h", hour, (hour + 1) % 24),
+            preferences.getHourColor(hour)
+        ) { color ->
+            preferences.setHourColor(hour, color)
+        }
+    }
+
+    private fun addColorRow(
+        parent: LinearLayout,
+        label: String,
+        initialColor: Int,
+        onColorChange: (Int) -> Unit
+    ) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -367,19 +422,21 @@ class MainActivity : Activity() {
         }
         row.addView(
             TextView(this).apply {
-                text = String.format(Locale.getDefault(), "%02d h → %02d h", hour, (hour + 1) % 24)
+                text = label
                 textSize = 16f
                 setTextColor(getColor(R.color.text_primary))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
         )
+        var selectedColor = initialColor
         val colorButton = Button(this)
         colorButton.setAllCaps(false)
         colorButton.textSize = 14f
-        styleColorButton(colorButton, preferences.getHourColor(hour))
+        styleColorButton(colorButton, selectedColor)
         colorButton.setOnClickListener {
-            ColorPickerDialog.show(this, preferences.getHourColor(hour)) { color ->
-                preferences.setHourColor(hour, color)
+            ColorPickerDialog.show(this, selectedColor) { color ->
+                selectedColor = color
+                onColorChange(color)
                 styleColorButton(colorButton, color)
                 updatePreview()
             }
@@ -415,13 +472,31 @@ class MainActivity : Activity() {
             marginStart = if (settings.placement == OwlPlacement.AFTER) dp(settings.marginDp) else 0
             marginEnd = if (settings.placement == OwlPlacement.BEFORE) dp(settings.marginDp) else 0
         }
-        val second = calendar.get(Calendar.SECOND)
-        previewOwl.rotation = if (settings.rotationEnabled) {
-            (minute + second / 60f) * 6f
-        } else {
-            0f
+        val useCharged = settings.chargingReactionEnabled
+        val useBlink = previewBlinkVisible && settings.vibrationReactionEnabled
+        getPreviewBitmaps(settings, hour)?.let { bitmaps ->
+            previewOwl.setImageBitmap(
+                when {
+                    useCharged && useBlink -> bitmaps.chargedEyesClosed
+                    useCharged -> bitmaps.charged
+                    useBlink -> bitmaps.eyesClosed
+                    else -> bitmaps.normal
+                }
+            )
         }
-        previewOwl.setColorFilter(settings.hourColors[hour], PorterDuff.Mode.SRC_IN)
+        previewOwl.clearColorFilter()
+        val scale = if (useCharged) 1.25f else 1f
+        previewOwl.scaleX = scale
+        previewOwl.scaleY = scale
+        previewOwl.translationX = previewVolumeOffset.toFloat()
+        val second = calendar.get(Calendar.SECOND)
+        if (!previewShaking) {
+            previewOwl.rotation = if (settings.rotationEnabled) {
+                (minute + second / 60f) * 6f
+            } else {
+                0f
+            }
+        }
 
         previewBar.removeAllViews()
         if (settings.placement == OwlPlacement.BEFORE) {
@@ -431,6 +506,32 @@ class MainActivity : Activity() {
             previewBar.addView(previewClock)
             previewBar.addView(previewOwl)
         }
+    }
+
+    private fun getPreviewBitmaps(settings: OwlSettings, hour: Int): OwlImages.Bitmaps? {
+        val source = previewSource ?: return null
+        val hourColor = settings.hourColors[hour]
+        if (previewBitmaps == null || previewBitmapHourColor != hourColor ||
+            previewBitmapLightningColor != settings.lightningColor
+        ) {
+            previewBitmaps = OwlImages.create(source, hourColor, settings.lightningColor)
+            previewBitmapHourColor = hourColor
+            previewBitmapLightningColor = settings.lightningColor
+        }
+        return previewBitmaps
+    }
+
+    private fun shakePreviewOwl() {
+        previewShaking = true
+        val baseRotation = previewOwl.rotation
+        val deltas = floatArrayOf(12f, -12f, 8f, -8f, 0f)
+        deltas.forEachIndexed { index, delta ->
+            previewHandler.postDelayed({ previewOwl.rotation = baseRotation + delta }, (index * 60).toLong())
+        }
+        previewHandler.postDelayed({
+            previewShaking = false
+            previewOwl.rotation = baseRotation
+        }, 320)
     }
 
     private fun dp(value: Int): Int {

@@ -8,7 +8,6 @@ import android.database.ContentObserver
 import android.media.AudioManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.PorterDuff
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -50,9 +49,10 @@ class OwlClockHook : IXposedHookLoadPackage {
     private var volumeDirection = 1
     private val reactionOffsets = WeakHashMap<ImageView, Float>()
     private val shakingOwls = WeakHashMap<ImageView, Boolean>()
-    private var normalBitmap: Bitmap? = null
-    private var eyesClosedBitmap: Bitmap? = null
-    private var chargedBitmap: Bitmap? = null
+    private var owlSource: Bitmap? = null
+    private var owlBitmaps: OwlImages.Bitmaps? = null
+    private var owlBitmapsHourColor: Int? = null
+    private var owlBitmapsLightningColor: Int? = null
     private val blinkHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val blinkRunnable = object : Runnable {
         override fun run() {
@@ -246,20 +246,23 @@ class OwlClockHook : IXposedHookLoadPackage {
     }
 
     private fun updateOwlAppearance(owlView: ImageView, settings: OwlSettings) {
-        val bitmaps = getBitmaps(owlView.context) ?: return
+        val calendar = Calendar.getInstance()
+        val hourColor = settings.hourColors[calendar.get(Calendar.HOUR_OF_DAY)]
+        val bitmaps = getBitmaps(owlView.context, hourColor, settings.lightningColor) ?: return
         val useCharged = charging && settings.chargingReactionEnabled
         val useBlink = blinkVisible && settings.vibrationReactionEnabled
         owlView.setImageBitmap(
             when {
-                useCharged -> bitmaps.third
-                useBlink -> bitmaps.second
-                else -> bitmaps.first
+                useCharged && useBlink -> bitmaps.chargedEyesClosed
+                useCharged -> bitmaps.charged
+                useBlink -> bitmaps.eyesClosed
+                else -> bitmaps.normal
             }
         )
+        owlView.clearColorFilter()
         val scale = if (useCharged) 1.25f else 1f
         owlView.scaleX = scale
         owlView.scaleY = scale
-        val calendar = Calendar.getInstance()
         if (!shakingOwls.containsKey(owlView)) {
             owlView.rotation = if (settings.rotationEnabled) {
                 calendar.get(Calendar.MINUTE) * 6f
@@ -267,10 +270,6 @@ class OwlClockHook : IXposedHookLoadPackage {
                 0f
             }
         }
-        owlView.setColorFilter(
-            settings.hourColors[calendar.get(Calendar.HOUR_OF_DAY)],
-            PorterDuff.Mode.SRC_IN
-        )
     }
 
     private fun positionOwlNextToClock(
@@ -432,16 +431,18 @@ class OwlClockHook : IXposedHookLoadPackage {
         blinkHandler.post(blinkRunnable)
     }
 
-    private fun getBitmaps(context: Context): Triple<Bitmap, Bitmap, Bitmap>? {
-        if (normalBitmap != null) {
-            return Triple(normalBitmap!!, eyesClosedBitmap!!, chargedBitmap!!)
+    private fun getBitmaps(context: Context, hourColor: Int, lightningColor: Int): OwlImages.Bitmaps? {
+        if (owlSource == null) {
+            val moduleContext = getModuleContext(context) ?: return null
+            owlSource = loadOwlBitmap(moduleContext) ?: return null
         }
-        val moduleContext = getModuleContext(context) ?: return null
-        val normal = loadOwlBitmap(moduleContext) ?: return null
-        normalBitmap = normal
-        eyesClosedBitmap = OwlImages.eyesClosed(normal)
-        chargedBitmap = OwlImages.charged(normal)
-        return Triple(normal, eyesClosedBitmap!!, chargedBitmap!!)
+        val source = owlSource ?: return null
+        if (owlBitmaps == null || owlBitmapsHourColor != hourColor || owlBitmapsLightningColor != lightningColor) {
+            owlBitmaps = OwlImages.create(source, hourColor, lightningColor)
+            owlBitmapsHourColor = hourColor
+            owlBitmapsLightningColor = lightningColor
+        }
+        return owlBitmaps
     }
 
     private fun updateAllAppearances() {

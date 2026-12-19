@@ -2,6 +2,7 @@ package fr.gabi.derpowlclock
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Color
 
 class OwlPreferences(context: Context) {
     private val appContext = context.applicationContext
@@ -44,12 +45,6 @@ class OwlPreferences(context: Context) {
             update { it.putBoolean(OwlSettings.KEY_ROTATION_ENABLED, value) }
         }
 
-    var showInNotificationPanel: Boolean
-        get() = prefs.getBoolean(OwlSettings.KEY_SHOW_IN_NOTIFICATION_PANEL, false)
-        set(value) {
-            update { it.putBoolean(OwlSettings.KEY_SHOW_IN_NOTIFICATION_PANEL, value) }
-        }
-
     var volumeReactionEnabled: Boolean
         get() = prefs.getBoolean(OwlSettings.KEY_VOLUME_REACTION, false)
         set(value) {
@@ -66,6 +61,12 @@ class OwlPreferences(context: Context) {
         get() = prefs.getBoolean(OwlSettings.KEY_CHARGING_REACTION, false)
         set(value) {
             update { it.putBoolean(OwlSettings.KEY_CHARGING_REACTION, value) }
+        }
+
+    var lightningColor: Int
+        get() = prefs.getInt(OwlSettings.KEY_LIGHTNING_COLOR, Color.rgb(255, 210, 0))
+        set(value) {
+            update { it.putInt(OwlSettings.KEY_LIGHTNING_COLOR, value) }
         }
 
     var sizeDp: Int
@@ -96,10 +97,10 @@ class OwlPreferences(context: Context) {
             target = target,
             placement = placement,
             rotationEnabled = rotationEnabled,
-            showInNotificationPanel = showInNotificationPanel,
             volumeReactionEnabled = volumeReactionEnabled,
             vibrationReactionEnabled = vibrationReactionEnabled,
             chargingReactionEnabled = chargingReactionEnabled,
+            lightningColor = lightningColor,
             sizeDp = sizeDp,
             marginDp = marginDp,
             hourColors = IntArray(OwlSettings.HOUR_COUNT) { getHourColor(it) }

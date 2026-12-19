@@ -38,7 +38,7 @@ class OwlSettingsProvider : ContentProvider() {
         val settings = OwlPreferences(appContext).toSettings()
         Log.i(
             TAG,
-            "Réglages lus: enabled=${settings.enabled}, target=${settings.target}, notificationPanel=${settings.showInNotificationPanel}"
+            "Réglages lus: enabled=${settings.enabled}, target=${settings.target}"
         )
         return settings.toBundle()
     }
