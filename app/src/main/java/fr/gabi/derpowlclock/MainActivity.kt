@@ -1,11 +1,17 @@
 package fr.gabi.derpowlclock
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -37,6 +43,15 @@ class MainActivity : Activity() {
     private var previewVolumeOffset = 0
     private var previewVolumeDirection = 1
     private var previewShaking = false
+    private var previewCharging = false
+    private var batteryReceiverRegistered = false
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return
+            previewCharging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            updatePreview()
+        }
+    }
     private val previewHandler = Handler(Looper.getMainLooper())
     private val previewTicker = object : Runnable {
         override fun run() {
@@ -253,11 +268,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        registerBatteryReceiver()
         previewHandler.removeCallbacks(previewTicker)
         previewHandler.post(previewTicker)
     }
 
     override fun onPause() {
+        unregisterBatteryReceiver()
         previewHandler.removeCallbacksAndMessages(null)
         previewBlinkVisible = false
         previewVolumeOffset = 0
@@ -458,6 +475,26 @@ class MainActivity : Activity() {
         button.setTextColor(if (luminance < 160) Color.WHITE else Color.BLACK)
     }
 
+    private fun registerBatteryReceiver() {
+        if (batteryReceiverRegistered) return
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        val sticky = if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(batteryReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(batteryReceiver, filter)
+        }
+        batteryReceiverRegistered = true
+        if (sticky?.action == Intent.ACTION_BATTERY_CHANGED) {
+            previewCharging = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        }
+    }
+
+    private fun unregisterBatteryReceiver() {
+        if (!batteryReceiverRegistered) return
+        unregisterReceiver(batteryReceiver)
+        batteryReceiverRegistered = false
+    }
+
     private fun updatePreview() {
         if (!::previewBar.isInitialized) return
         val settings = preferences.toSettings()
@@ -472,7 +509,7 @@ class MainActivity : Activity() {
             marginStart = if (settings.placement == OwlPlacement.AFTER) dp(settings.marginDp) else 0
             marginEnd = if (settings.placement == OwlPlacement.BEFORE) dp(settings.marginDp) else 0
         }
-        val useCharged = settings.chargingReactionEnabled
+        val useCharged = settings.chargingReactionEnabled && previewCharging
         val useBlink = previewBlinkVisible && settings.vibrationReactionEnabled
         getPreviewBitmaps(settings, hour)?.let { bitmaps ->
             previewOwl.setImageBitmap(

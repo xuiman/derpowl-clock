@@ -11,8 +11,8 @@ android {
         applicationId = "fr.gabi.derpowlclock"
         minSdk = 31
         targetSdk = 33
-        versionCode = 14
-        versionName = "2.3"
+        versionCode = 15
+        versionName = "2.4"
     }
 
     buildTypes {
