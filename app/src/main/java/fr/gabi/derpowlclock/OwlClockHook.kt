@@ -7,6 +7,9 @@ import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -35,6 +38,12 @@ class OwlClockHook : IXposedHookLoadPackage {
     private var notificationPanelOwl: ImageView? = null
     private var notificationLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private val loggedTimeViews = WeakHashMap<TextView, Boolean>()
+    private var settingsObserverRegistered = false
+    private val settingsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            refreshOwls()
+        }
+    }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
@@ -93,7 +102,7 @@ class OwlClockHook : IXposedHookLoadPackage {
                     val view = param.thisObject as? TextView ?: return
                     val text = view.text?.toString() ?: return
                     if (!TIME_PATTERN.matches(text)) return
-                    view.post { logTimeView(view) }
+                    view.post { logTimeView(view, animate = true) }
                 }
             })
             val textViewClass = XposedHelpers.findClass("android.widget.TextView", lpparam.classLoader)
@@ -102,7 +111,7 @@ class OwlClockHook : IXposedHookLoadPackage {
                     val view = param.thisObject as? TextView ?: return
                     val text = view.text?.toString() ?: return
                     if (!TIME_PATTERN.matches(text)) return
-                    view.post { logTimeView(view) }
+                    view.post { logTimeView(view, animate = false) }
                 }
             })
             XposedBridge.log("$TAG: suivi des vues d’heure actif")
@@ -111,26 +120,39 @@ class OwlClockHook : IXposedHookLoadPackage {
         }
     }
 
-    private fun logTimeView(view: TextView) {
-        if (loggedTimeViews.containsKey(view)) return
-        loggedTimeViews[view] = true
-        val location = IntArray(2)
-        view.getLocationOnScreen(location)
-        val idName = runCatching { view.resources.getResourceEntryName(view.id) }
-            .getOrElse { view.id.toString() }
-        val parents = mutableListOf<String>()
-        var parent = view.parent
-        repeat(4) {
-            if (parent is View) {
-                parents += parent.javaClass.name
-                parent = parent.parent
+    private fun logTimeView(view: TextView, animate: Boolean) {
+        if (!loggedTimeViews.containsKey(view)) {
+            loggedTimeViews[view] = true
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            val idName = runCatching { view.resources.getResourceEntryName(view.id) }
+                .getOrElse { view.id.toString() }
+            val parents = mutableListOf<String>()
+            var parent = view.parent
+            repeat(4) {
+                if (parent is View) {
+                    parents += parent.javaClass.name
+                    parent = parent.parent
+                }
             }
+            XposedBridge.log(
+                "$TAG: TIME class=${view.javaClass.name}, id=$idName, text=${view.text}, " +
+                    "textSize=${view.textSize}, bounds=${location[0]},${location[1]},${view.width}x${view.height}, " +
+                    "root=${view.rootView.javaClass.name}, parents=${parents.joinToString(" <- ")}"
+            )
         }
-        XposedBridge.log(
-            "$TAG: TIME class=${view.javaClass.name}, id=$idName, text=${view.text}, " +
-                "textSize=${view.textSize}, bounds=${location[0]},${location[1]},${view.width}x${view.height}, " +
-                "root=${view.rootView.javaClass.name}, parents=${parents.joinToString(" <- ")}"
-        )
+        updateNotificationPanelClock(view, animate)
+    }
+
+    private fun updateNotificationPanelClock(view: TextView, animate: Boolean) {
+        if (view.javaClass.name != ANIMATABLE_CLOCK_CLASS) return
+        val frame = view.rootView as? FrameLayout ?: return
+        val settings = readSettings(view.context) ?: return
+        if (!settings.enabled || !settings.showInNotificationPanel) {
+            hideNotificationPanelOwl(frame)
+            return
+        }
+        showNotificationTimeOwl(frame, view, settings, animate)
     }
 
     private fun findStatusBarClass(lpparam: XC_LoadPackage.LoadPackageParam): Class<*>? {
@@ -176,6 +198,8 @@ class OwlClockHook : IXposedHookLoadPackage {
             return
         }
         if (!isUsable(clockView)) return
+        val isStatusBarClock = clockView.rootView.javaClass.name == STATUS_BAR_ROOT
+        if (!isStatusBarClock && settings.target != OwlTarget.BOTH) return
 
         if (settings.target == OwlTarget.BOTH) {
             primaryClock = null
@@ -282,6 +306,11 @@ class OwlClockHook : IXposedHookLoadPackage {
         settings: OwlSettings
     ) {
         val context = clockView.context
+        if (settings.target == OwlTarget.LEFT) {
+            clockView.translationX = 0f
+            owlView.translationX = 0f
+            return
+        }
         val parentLocation = IntArray(2)
         parent.getLocationOnScreen(parentLocation)
         val screenWidth = context.resources.displayMetrics.widthPixels
@@ -347,10 +376,16 @@ class OwlClockHook : IXposedHookLoadPackage {
         }, 150)
     }
 
-    private fun showNotificationTimeOwl(frame: FrameLayout, timeView: TextView, settings: OwlSettings) {
+    private fun showNotificationTimeOwl(
+        frame: FrameLayout,
+        timeView: TextView,
+        settings: OwlSettings,
+        animate: Boolean = true
+    ) {
         val moduleContext = getModuleContext(frame.context) ?: return
         val bitmap = loadOwlBitmap(moduleContext) ?: return
-        if (notificationPanelTimeView !== timeView || notificationPanelOwl?.parent !== frame) {
+        val created = notificationPanelTimeView !== timeView || notificationPanelOwl?.parent !== frame
+        if (created) {
             hideNotificationPanelOwl(frame)
             val owl = ImageView(frame.context).apply {
                 tag = NOTIFICATION_OVERLAY_TAG
@@ -378,18 +413,20 @@ class OwlClockHook : IXposedHookLoadPackage {
         val owl = notificationPanelOwl ?: return
         updateNotificationTimeOwl(owl, settings)
         positionNotificationTimeOwl(frame, timeView, owl, settings)
-        owl.animate().cancel()
-        owl.alpha = 0f
-        owl.scaleX = 0.6f
-        owl.scaleY = 0.6f
-        owl.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(280)
-            .setInterpolator(OvershootInterpolator(1.2f))
-            .start()
-        XposedBridge.log("$TAG: chouette ancrée à l’horloge du panneau")
+        if (animate || created) {
+            owl.animate().cancel()
+            owl.alpha = 0f
+            owl.scaleX = 0.6f
+            owl.scaleY = 0.6f
+            owl.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(280)
+                .setInterpolator(OvershootInterpolator(1.2f))
+                .start()
+            XposedBridge.log("$TAG: chouette ancrée à l’horloge du panneau")
+        }
     }
 
     private fun findTimeView(root: View): TextView? {
@@ -421,16 +458,29 @@ class OwlClockHook : IXposedHookLoadPackage {
         timeView.getLocationOnScreen(timeLocation)
         frame.getLocationOnScreen(rootLocation)
         val context = frame.context
-        val size = dp(context, settings.sizeDp)
+        val requestedSize = dp(context, settings.sizeDp)
         val margin = dp(context, settings.marginDp)
-        val desiredX = if (settings.placement == OwlPlacement.BEFORE) {
-            timeLocation[0] - rootLocation[0] - size - margin
+        val minX = dp(context, 8)
+        val timeLeft = timeLocation[0] - rootLocation[0]
+        val timeRight = timeLeft + timeView.width
+        val availableBefore = (timeLeft - minX - margin).coerceAtLeast(dp(context, 8))
+        val size = if (settings.placement == OwlPlacement.BEFORE) {
+            requestedSize.coerceAtMost(availableBefore)
         } else {
-            timeLocation[0] - rootLocation[0] + timeView.width + margin
+            requestedSize
+        }
+        var desiredX = if (settings.placement == OwlPlacement.BEFORE) {
+            timeLeft - size - margin
+        } else {
+            timeRight + margin
+        }
+        val maxX = (frame.width - size - dp(context, 8)).coerceAtLeast(minX)
+        if (desiredX < minX && settings.placement == OwlPlacement.BEFORE) {
+            desiredX = timeRight + margin
+        } else if (desiredX > maxX && settings.placement == OwlPlacement.AFTER) {
+            desiredX = timeLeft - size - margin
         }
         val desiredY = timeLocation[1] - rootLocation[1] + (timeView.height - size) / 2
-        val minX = dp(context, 8)
-        val maxX = (frame.width - size - dp(context, 8)).coerceAtLeast(minX)
         val minY = dp(context, 8)
         val maxY = (frame.height - size - dp(context, 8)).coerceAtLeast(minY)
         val newX = desiredX.coerceIn(minX, maxX)
@@ -477,9 +527,36 @@ class OwlClockHook : IXposedHookLoadPackage {
         notificationPanelOwl = null
     }
 
+    private fun ensureSettingsObserver(context: Context) {
+        if (settingsObserverRegistered) return
+        try {
+            context.contentResolver.registerContentObserver(OwlSettingsContract.uri, true, settingsObserver)
+            settingsObserverRegistered = true
+            XposedBridge.log("$TAG: observateur des réglages actif")
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: observateur des réglages impossible: $t")
+        }
+    }
+
+    private fun refreshOwls() {
+        val clocks = owlOwners.values.toSet() + listOfNotNull(primaryClock?.get())
+        clocks.forEach { clock ->
+            clock.post { attachOrUpdateOwl(clock) }
+        }
+        val frame = notificationPanelRoot
+        val timeView = notificationPanelTimeView
+        if (frame != null && timeView != null) {
+            frame.post {
+                val settings = readSettings(frame.context) ?: return@post
+                showNotificationTimeOwl(frame, timeView, settings, animate = false)
+            }
+        }
+    }
+
     private fun readSettings(context: Context): OwlSettings? {
         return try {
             val moduleContext = getModuleContext(context) ?: return lastSettings
+            ensureSettingsObserver(moduleContext)
             val settings = OwlSettingsContract.read(moduleContext)
             if (settings == null) {
                 XposedBridge.log("$TAG: provider de réglages indisponible")
@@ -551,6 +628,8 @@ class OwlClockHook : IXposedHookLoadPackage {
     private companion object {
         const val PACKAGE_NAME = "fr.gabi.derpowlclock"
         const val TAG = "DerpOwlClock"
+        const val STATUS_BAR_ROOT = "com.android.systemui.statusbar.window.StatusBarWindowView"
+        const val ANIMATABLE_CLOCK_CLASS = "com.android.systemui.shared.clocks.AnimatableClockView"
         const val OWL_VIEW_TAG = "derpowl_status_icon"
         const val NOTIFICATION_OVERLAY_TAG = "derpowl_notification_overlay"
         const val NOTIFICATION_CLOCK_TAG = "derpowl_notification_clock"

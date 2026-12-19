@@ -12,7 +12,7 @@ object OwlSettingsContract {
     const val AUTHORITY = "fr.gabi.derpowlclock.settings"
     const val METHOD_GET_SETTINGS = "getSettings"
 
-    private val uri = Uri.parse("content://$AUTHORITY")
+    val uri = Uri.parse("content://$AUTHORITY")
 
     fun read(context: Context): OwlSettings? {
         val bundle = context.contentResolver.call(uri, METHOD_GET_SETTINGS, null, null) ?: return null
