@@ -1,10 +1,16 @@
 package fr.gabi.derpowlclock
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
+import android.media.AudioManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.PorterDuff
+import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -35,11 +41,79 @@ class OwlClockHook : IXposedHookLoadPackage {
             }
         }
     }
+    private var eventReceiversRegistered = false
+    private var eventContext: Context? = null
+    private var charging = false
+    private var blinkVisible = false
+    private var blinkStarted = false
+    private var lastVolume = -1
+    private var volumeDirection = 1
+    private val reactionOffsets = WeakHashMap<ImageView, Float>()
+    private val shakingOwls = WeakHashMap<ImageView, Boolean>()
+    private var normalBitmap: Bitmap? = null
+    private var eyesClosedBitmap: Bitmap? = null
+    private var chargedBitmap: Bitmap? = null
+    private val blinkHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+    private val blinkRunnable = object : Runnable {
+        override fun run() {
+            val settings = lastSettings
+            if (settings?.vibrationReactionEnabled == true) {
+                blinkVisible = true
+                owlOwners.keys.forEach { updateOwlAppearance(it, settings) }
+                blinkHandler.postDelayed({
+                    blinkVisible = false
+                    owlOwners.keys.forEach { updateOwlAppearance(it, settings) }
+                }, 120)
+            }
+            blinkHandler.postDelayed(this, 1000)
+        }
+    }
+    private val eventReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val appContext = eventContext ?: return
+            when (intent?.action) {
+                "android.media.VOLUME_CHANGED_ACTION" -> {
+                    val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (lastVolume >= 0 && volume > lastVolume && lastSettings?.volumeReactionEnabled == true) {
+                        reactVolume()
+                    }
+                    lastVolume = volume
+                }
+                AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                    val mode = intent.getIntExtra(
+                        AudioManager.EXTRA_RINGER_MODE,
+                        AudioManager.RINGER_MODE_NORMAL
+                    )
+                    if (mode == AudioManager.RINGER_MODE_VIBRATE && lastSettings?.vibrationReactionEnabled == true) {
+                        reactVibration()
+                    }
+                }
+                Intent.ACTION_POWER_CONNECTED -> {
+                    charging = true
+                    updateAllAppearances()
+                }
+                Intent.ACTION_POWER_DISCONNECTED -> {
+                    charging = false
+                    updateAllAppearances()
+                }
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                    val newCharging = plugged != 0
+                    if (newCharging != charging) {
+                        charging = newCharging
+                        updateAllAppearances()
+                    }
+                }
+            }
+        }
+    }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         hookClockUpdates(lpparam)
         hookTimeViewTracking(lpparam)
+        hookVibrator(lpparam)
         XposedBridge.log("$TAG: hook SystemUI actif")
     }
 
@@ -80,6 +154,19 @@ class OwlClockHook : IXposedHookLoadPackage {
             XposedBridge.log("$TAG: suivi des vues d’heure actif")
         } catch (t: Throwable) {
             XposedBridge.log("$TAG: suivi des vues d’heure impossible: $t")
+        }
+    }
+
+    private fun hookVibrator(lpparam: XC_LoadPackage.LoadPackageParam) {
+        try {
+            val vibratorClass = XposedHelpers.findClass("android.os.Vibrator", lpparam.classLoader)
+            XposedBridge.hookAllMethods(vibratorClass, "vibrate", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (lastSettings?.vibrationReactionEnabled == true) reactVibration()
+                }
+            })
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: hook Vibrator impossible: $t")
         }
     }
 
@@ -128,9 +215,6 @@ class OwlClockHook : IXposedHookLoadPackage {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         owlOwners[owlView] = clockView
-        val moduleContext = getModuleContext(clockView.context) ?: return
-        val bitmap = loadOwlBitmap(moduleContext) ?: return
-        owlView.setImageBitmap(bitmap)
         val params = createLayoutParams(parent, clockView.context, settings)
 
         if (owlView.parent == null) {
@@ -162,11 +246,26 @@ class OwlClockHook : IXposedHookLoadPackage {
     }
 
     private fun updateOwlAppearance(owlView: ImageView, settings: OwlSettings) {
+        val bitmaps = getBitmaps(owlView.context) ?: return
+        val useCharged = charging && settings.chargingReactionEnabled
+        val useBlink = blinkVisible && settings.vibrationReactionEnabled
+        owlView.setImageBitmap(
+            when {
+                useCharged -> bitmaps.third
+                useBlink -> bitmaps.second
+                else -> bitmaps.first
+            }
+        )
+        val scale = if (useCharged) 1.25f else 1f
+        owlView.scaleX = scale
+        owlView.scaleY = scale
         val calendar = Calendar.getInstance()
-        owlView.rotation = if (settings.rotationEnabled) {
-            calendar.get(Calendar.MINUTE) * 6f
-        } else {
-            0f
+        if (!shakingOwls.containsKey(owlView)) {
+            owlView.rotation = if (settings.rotationEnabled) {
+                calendar.get(Calendar.MINUTE) * 6f
+            } else {
+                0f
+            }
         }
         owlView.setColorFilter(
             settings.hourColors[calendar.get(Calendar.HOUR_OF_DAY)],
@@ -206,7 +305,8 @@ class OwlClockHook : IXposedHookLoadPackage {
         }
         val newX = desiredX.coerceIn(minX, maxX)
         val baseOwlX = parentLocation[0] + owlView.left
-        owlView.translationX = (newX - baseOwlX).toFloat()
+        val reactionOffset = reactionOffsets[owlView] ?: 0f
+        owlView.translationX = (newX - baseOwlX).toFloat() + reactionOffset
 
         val desiredY = clockLocation[1] + (clockView.height - owlHeight) / 2
         val baseOwlY = parentLocation[1] + owlView.top
@@ -299,10 +399,99 @@ class OwlClockHook : IXposedHookLoadPackage {
         }
     }
 
+    private fun ensureEventReceivers(context: Context) {
+        if (eventReceiversRegistered) return
+        try {
+            eventContext = context
+            val filter = IntentFilter().apply {
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+            }
+            val sticky = if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(eventReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                context.registerReceiver(eventReceiver, filter)
+            }
+            if (sticky?.action == Intent.ACTION_BATTERY_CHANGED) {
+                charging = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            }
+            eventReceiversRegistered = true
+            startBlinkIfNeeded()
+            XposedBridge.log("$TAG: écoute des événements active")
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: écoute des événements impossible: $t")
+        }
+    }
+
+    private fun startBlinkIfNeeded() {
+        if (blinkStarted) return
+        blinkStarted = true
+        blinkHandler.post(blinkRunnable)
+    }
+
+    private fun getBitmaps(context: Context): Triple<Bitmap, Bitmap, Bitmap>? {
+        if (normalBitmap != null) {
+            return Triple(normalBitmap!!, eyesClosedBitmap!!, chargedBitmap!!)
+        }
+        val moduleContext = getModuleContext(context) ?: return null
+        val normal = loadOwlBitmap(moduleContext) ?: return null
+        normalBitmap = normal
+        eyesClosedBitmap = OwlImages.eyesClosed(normal)
+        chargedBitmap = OwlImages.charged(normal)
+        return Triple(normal, eyesClosedBitmap!!, chargedBitmap!!)
+    }
+
+    private fun updateAllAppearances() {
+        val settings = lastSettings ?: return
+        owlOwners.keys.forEach { updateOwlAppearance(it, settings) }
+    }
+
+    private fun reactVolume() {
+        val settings = lastSettings ?: return
+        val context = eventContext ?: return
+        volumeDirection *= -1
+        val offset = (volumeDirection * dp(context, 16)).toFloat()
+        for ((owl, clock) in owlOwners) {
+            val parent = clock.parent as? ViewGroup ?: continue
+            reactionOffsets[owl] = offset
+            positionOwlNextToClock(clock, owl, parent, settings)
+            owl.postDelayed({
+                reactionOffsets.remove(owl)
+                positionOwlNextToClock(clock, owl, parent, settings)
+            }, 200)
+        }
+    }
+
+    private fun reactVibration() {
+        val settings = lastSettings ?: return
+        blinkVisible = true
+        owlOwners.keys.forEach { updateOwlAppearance(it, settings) }
+        blinkHandler.postDelayed({
+            blinkVisible = false
+            owlOwners.keys.forEach { updateOwlAppearance(it, settings) }
+        }, 120)
+        for (owl in owlOwners.keys) {
+            val baseRotation = owl.rotation
+            shakingOwls[owl] = true
+            val deltas = floatArrayOf(12f, -12f, 8f, -8f, 0f)
+            deltas.forEachIndexed { index, delta ->
+                blinkHandler.postDelayed({ owl.rotation = baseRotation + delta }, (index * 60).toLong())
+            }
+            blinkHandler.postDelayed({
+                shakingOwls.remove(owl)
+                owl.rotation = baseRotation
+            }, 320)
+        }
+    }
+
     private fun readSettings(context: Context): OwlSettings? {
         return try {
             val moduleContext = getModuleContext(context) ?: return lastSettings
             ensureSettingsObserver(moduleContext)
+            ensureEventReceivers(context)
             val settings = OwlSettingsContract.read(moduleContext)
             if (settings == null) {
                 XposedBridge.log("$TAG: provider de réglages indisponible")

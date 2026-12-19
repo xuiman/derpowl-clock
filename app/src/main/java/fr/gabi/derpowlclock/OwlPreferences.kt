@@ -50,6 +50,24 @@ class OwlPreferences(context: Context) {
             update { it.putBoolean(OwlSettings.KEY_SHOW_IN_NOTIFICATION_PANEL, value) }
         }
 
+    var volumeReactionEnabled: Boolean
+        get() = prefs.getBoolean(OwlSettings.KEY_VOLUME_REACTION, false)
+        set(value) {
+            update { it.putBoolean(OwlSettings.KEY_VOLUME_REACTION, value) }
+        }
+
+    var vibrationReactionEnabled: Boolean
+        get() = prefs.getBoolean(OwlSettings.KEY_VIBRATION_REACTION, false)
+        set(value) {
+            update { it.putBoolean(OwlSettings.KEY_VIBRATION_REACTION, value) }
+        }
+
+    var chargingReactionEnabled: Boolean
+        get() = prefs.getBoolean(OwlSettings.KEY_CHARGING_REACTION, false)
+        set(value) {
+            update { it.putBoolean(OwlSettings.KEY_CHARGING_REACTION, value) }
+        }
+
     var sizeDp: Int
         get() = prefs.getInt(OwlSettings.KEY_SIZE_DP, 18).coerceIn(14, 48)
         set(value) {
@@ -79,6 +97,9 @@ class OwlPreferences(context: Context) {
             placement = placement,
             rotationEnabled = rotationEnabled,
             showInNotificationPanel = showInNotificationPanel,
+            volumeReactionEnabled = volumeReactionEnabled,
+            vibrationReactionEnabled = vibrationReactionEnabled,
+            chargingReactionEnabled = chargingReactionEnabled,
             sizeDp = sizeDp,
             marginDp = marginDp,
             hourColors = IntArray(OwlSettings.HOUR_COUNT) { getHourColor(it) }

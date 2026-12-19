@@ -136,6 +136,21 @@ class MainActivity : Activity() {
             updatePreview()
         }
 
+        addSwitch(settingsCard, "Réaction au volume", preferences.volumeReactionEnabled) { value ->
+            preferences.volumeReactionEnabled = value
+            updatePreview()
+        }
+
+        addSwitch(settingsCard, "Vibration : secouer + cligner", preferences.vibrationReactionEnabled) { value ->
+            preferences.vibrationReactionEnabled = value
+            updatePreview()
+        }
+
+        addSwitch(settingsCard, "Charge : éclairs", preferences.chargingReactionEnabled) { value ->
+            preferences.chargingReactionEnabled = value
+            updatePreview()
+        }
+
         addSeekBar(settingsCard, "Taille", 14, 48, preferences.sizeDp) { value ->
             preferences.sizeDp = value
             updatePreview()
@@ -155,7 +170,7 @@ class MainActivity : Activity() {
 
         content.addView(
             TextView(this).apply {
-                text = "L’aperçu est instantané ; sur le téléphone, les changements sont appliqués au prochain rafraîchissement de l’horloge."
+                text = "L’aperçu et les réglages sont appliqués instantanément."
                 textSize = 14f
                 setTextColor(getColor(R.color.text_secondary))
                 setPadding(0, dp(4), 0, dp(16))

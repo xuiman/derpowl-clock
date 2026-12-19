@@ -15,6 +15,11 @@ Module LSPosed/Xposed pour DerpFest qui affiche une chouette à côté de l’ho
 - Thème violet, cartes arrondies, boutons stylisés et icône dédiée.
 - Affichage optionnel de la chouette ancrée à l’horloge du panneau de notifications avec animation d’agrandissement.
 - Sauvegarde synchrone des préférences pour éviter leur perte lors d’un redémarrage.
+- Réactions désactivables individuellement :
+  - augmentation du volume : la chouette se décale à gauche ou à droite ;
+  - vibration : la chouette se secoue et cligne des yeux, avec un clignement toutes les secondes ;
+  - charge : la chouette grandit et affiche un éclair.
+- Application instantanée des réglages dans SystemUI via un observateur de contenu.
 
 ## Compilation
 
@@ -33,7 +38,9 @@ L’APK est généré dans `app/build/outputs/apk/debug/app-debug.apk`.
 3. Redémarrer le téléphone.
 4. Ouvrir l’application **DerpOwl Clock** pour configurer la chouette.
 
-L’aperçu dans l’application réagit immédiatement. Sur le téléphone, les modifications sont appliquées au prochain rafraîchissement de l’horloge.
+L’aperçu dans l’application et les réglages sur le téléphone sont appliqués instantanément.
+
+Limitation des réactions : Android n’expose pas de diffusion pour chaque vibration d’une application. La réaction de vibration réagit aux appels `Vibrator.vibrate` de SystemUI et au passage en mode vibreur, pas aux vibrations des autres applications.
 
 ## Préférences
 
