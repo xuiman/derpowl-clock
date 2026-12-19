@@ -39,9 +39,11 @@ class OwlClockHook : IXposedHookLoadPackage {
     private var notificationLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private val loggedTimeViews = WeakHashMap<TextView, Boolean>()
     private var settingsObserverRegistered = false
-    private val settingsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) {
-            refreshOwls()
+    private val settingsObserver: ContentObserver by lazy {
+        object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                refreshOwls()
+            }
         }
     }
 
