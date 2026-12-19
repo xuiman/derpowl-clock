@@ -146,7 +146,7 @@ class OwlClockHook : IXposedHookLoadPackage {
                 val newIndex = if (wantsBefore) newClockIndex else newClockIndex + 1
                 parent.addView(owlView, newIndex, params)
             } else {
-                owlView.layoutParams = params
+                updateLayoutParams(owlView, params)
             }
         }
 
@@ -214,16 +214,34 @@ class OwlClockHook : IXposedHookLoadPackage {
         val listener = ViewTreeObserver.OnGlobalLayoutListener {
             val settings = lastSettings
             if (settings != null) {
-                owlOwners.forEach { (owl, clock) ->
-                    if (clock.rootView === root) {
-                        val parent = clock.parent as? ViewGroup
-                        if (parent != null) positionOwlNextToClock(clock, owl, parent, settings)
+                for (clock in trackedClocks.keys.toList()) {
+                    if (clock.rootView !== root) continue
+                    val parent = clock.parent as? ViewGroup ?: continue
+                    if (!isUsable(clock) || isKeyguardView(clock)) {
+                        removeOwnedOwl(clock)
+                    } else {
+                        val owl = findOwl(parent, clock)
+                        if (owl == null) {
+                            attachOwl(clock, parent, settings)
+                        } else {
+                            positionOwlNextToClock(clock, owl, parent, settings)
+                        }
                     }
                 }
             }
         }
         root.viewTreeObserver.addOnGlobalLayoutListener(listener)
         layoutListeners[root] = listener
+    }
+
+    private fun updateLayoutParams(owlView: ImageView, params: ViewGroup.MarginLayoutParams) {
+        val current = owlView.layoutParams as? ViewGroup.MarginLayoutParams
+        val changed = current == null ||
+            current.width != params.width || current.height != params.height ||
+            current.marginStart != params.marginStart || current.marginEnd != params.marginEnd
+        val gravityChanged = current is LinearLayout.LayoutParams &&
+            params is LinearLayout.LayoutParams && current.gravity != params.gravity
+        if (changed || gravityChanged) owlView.layoutParams = params
     }
 
     private fun findOwl(parent: ViewGroup, clockView: TextView): ImageView? {
